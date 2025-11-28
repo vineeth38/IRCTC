@@ -79,17 +79,14 @@ def Booking_process(req):
 
 
     if S_train['availabilty'] > No_passengers:
-    S_train['availabilty'] = S_train['availabilty'] - No_passengers
+        S_train['availabilty'] = S_train['availabilty'] - No_passengers
+        serializered = TrainsSerializer(train_obj, data=S_train, partial=True)
 
-   
-    serializered = TrainsSerializer(train_obj, data=S_train, partial=True)
+        if serializered.is_valid():
+            serializered.save()
+        else:
+            print(serializered.errors)
 
-    if serializered.is_valid():
-        serializered.save()
-    else:
-        print(serializered.errors)
+    return JsonResponse({"data": serializered.data})
 
-        return JsonResponse({"data": serializered.data})
-
-    return JsonResponse({"data":S_train})
 
