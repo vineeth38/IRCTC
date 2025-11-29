@@ -4,11 +4,9 @@ import json
 from .serializers import UserSerializer,TrainsSerializer
 from django.views.decorators.csrf import csrf_exempt
 import bcrypt
-from .models import Users,Trains
+from .models import Users,Trains,Bookings
 # Create your views here.
 
-def sample(req):
-    return HttpResponse("App is working")
 @csrf_exempt
 def sign_up(req):
     if req.method=='POST':
@@ -22,7 +20,8 @@ def sign_up(req):
             Users.objects.create(
                 name=SData["name"],
                 email=SData["email"],
-                password=SData['password']
+                password=SData['password'],
+                is_admin=SData.get("is_admin", False)
             )
             return JsonResponse({"data":SData,"status":"Registered successfully"})
         return JsonResponse({"status":"Something went wrong"})
@@ -38,11 +37,42 @@ def login(req):
                 entered_pw = password.encode("utf-8")
                 if bcrypt.checkpw(entered_pw,stored_hashed_pw):
                     print("Password match")
-                    return JsonResponse({"status":"login successfull"})
+                    return JsonResponse({
+        "status": "login successful",
+        "is_admin": User.is_admin
+    })
                 else:
                     return JsonResponse({"status":"login Failed incorrect password"})
         except:
             return JsonResponse({"status":"User Does not Exist with this email please register first"})
+@csrf_exempt
+def add_train(req):
+    if req.method == 'POST':
+        data = json.loads(req.body)
+
+        admin_email = req.headers.get("email")
+
+        if not admin_email:
+            return JsonResponse({"error": "Email required in headers"}, status=400)
+
+        try:
+            user = Users.objects.get(email=admin_email)
+        except Users.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+
+        
+        if not user.is_admin:
+            return JsonResponse({"error": "Only admin can add trains"}, status=403)
+
+       
+        train = Trains.objects.create(
+            source=data['source'],
+            destination=data['destination'],
+            date=data['date'],
+            availabilty=data['availabilty']
+        )
+
+        return JsonResponse({"status": "Train added successfully"})
 def trains_list(req):
     allData = Trains.objects.all()
     serializer = TrainsSerializer(allData, many=True)
@@ -64,29 +94,52 @@ def search_trains(req):
         return JsonResponse({"status":"Trains not available"})
 @csrf_exempt
 def Booking_process(req):
-    BData=json.loads(req.body)
-    id = BData['id']
-    passengers = BData['passengers']
+    if req.method != "POST":
+        return JsonResponse({"error": "Invalid request method"}, status=405)
 
-    No_passengers = len(passengers)
+    # Read request body
+    data = json.loads(req.body)
+    train_id = data.get("id")
+    passenger_list = data.get("passengers", [])
 
+    number_of_passengers = len(passenger_list)
 
-    train_obj = Trains.objects.get(id=id)
+    # Validate train
+    try:
+        train_instance = Trains.objects.get(id=train_id)
+    except Trains.DoesNotExist:
+        return JsonResponse({"error": "Train not found"}, status=404)
 
+    # Serialize existing train
+    train_serialized = TrainsSerializer(train_instance).data
+    available_seats = train_serialized["availabilty"]
 
-    train_ser = TrainsSerializer(train_obj)
-    S_train = train_ser.data
+    # Check availability
+    if available_seats < number_of_passengers:
+        return JsonResponse({"error": "Not enough seats available"}, status=400)
 
+    # Update availability
+    updated_availability = available_seats - number_of_passengers
+    update_data = {"availabilty": updated_availability}
 
-    if S_train['availabilty'] > No_passengers:
-        S_train['availabilty'] = S_train['availabilty'] - No_passengers
-        serializered = TrainsSerializer(train_obj, data=S_train, partial=True)
+    update_serializer = TrainsSerializer(train_instance, data=update_data, partial=True)
 
-        if serializered.is_valid():
-            serializered.save()
-        else:
-            print(serializered.errors)
+    if update_serializer.is_valid():
+        update_serializer.save()
+    else:
+        return JsonResponse({"error": update_serializer.errors}, status=400)
 
-    return JsonResponse({"data": serializered.data})
+    # Save booking details
+    booking_data = {
+        "train_details": json.dumps(train_serialized),   
+        "passengers": json.dumps(passenger_list)         
+    }
 
+    Bookings.objects.create(**booking_data)
 
+    #Response
+    return JsonResponse({
+        "message": "Booking successful",
+        "updated_train": update_serializer.data,
+        "booking_details": booking_data
+    })
